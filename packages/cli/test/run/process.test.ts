@@ -10,7 +10,7 @@ const cli = path.join(import.meta.dir, "../..")
 const opencode = [process.execPath, `--config=${path.join(cli, "bunfig.toml")}`, "run", path.join(cli, "src/index.ts")]
 
 // A server that admits the prompt and then keeps the Session running until interrupted.
-async function serve(directory: string) {
+async function serve(directory: string, models: () => { providerID: string; id: string }[] = () => []) {
   const requests: { method: string; path: string; body?: unknown }[] = []
   const prompted = Promise.withResolvers<void>()
   const interrupted = Promise.withResolvers<void>()
@@ -60,6 +60,8 @@ async function serve(directory: string) {
         return Response.json({ interrupted: true })
       }
       if (url.pathname.endsWith("/wait")) return interrupted.promise.then(() => new Response(null, { status: 204 }))
+      if (url.pathname === "/api/model") return Response.json({ location, data: models() })
+      if (url.pathname === "/api/session/ses_1/model") return new Response(null, { status: 204 })
       if (request.method === "GET") return Response.json({ data: [] })
       return new Response(null, { status: 404 })
     },
@@ -105,6 +107,22 @@ test.concurrent("run sends the message as typed with regular file attachments", 
         `say hello world it's "quoted"\n\n<file name="context.txt">\nattached context\n</file>` +
         (process.platform === "win32" ? "" : `\n\n<file name="linked.txt">\nattached context\n</file>`),
     })
+  } finally {
+    child.kill("SIGKILL")
+    await child.exited
+    await fake.server.stop(true)
+  }
+}, 30_000)
+
+test.concurrent("run waits for the selected model to be listed before it creates the Session", async () => {
+  await using directory = await tmpdir()
+  let reads = 0
+  const fake = await serve(directory.path, () => (++reads < 3 ? [] : [{ providerID: "ollama", id: "qwen3:8b" }]))
+  const child = spawnRun(fake.server.url.toString(), directory.path, ["-m", "ollama/qwen3:8b", "hello"], "ignore")
+  try {
+    await fake.prompted
+    const paths = fake.requests.map((item) => item.path)
+    expect(paths.slice(0, paths.indexOf("/api/session")).filter((item) => item === "/api/model")).toHaveLength(3)
   } finally {
     child.kill("SIGKILL")
     await child.exited

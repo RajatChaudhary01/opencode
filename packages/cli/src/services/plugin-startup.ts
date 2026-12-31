@@ -1,4 +1,4 @@
-import type { OpenCodeClient } from "@opencode/client"
+import type { ModelRef, OpenCodeClient } from "@opencode/client"
 import { EOL } from "node:os"
 import { Duration, Effect, Schedule, Schema } from "effect"
 
@@ -30,6 +30,23 @@ export const waitForPlugins = (client: OpenCodeClient, directory: string, timeou
           )
         : Effect.void,
     ),
+  )
+
+// Some models are listed only after their plugin is active, such as a local Ollama server's, which are discovered in the
+// background. A command that needs one model waits for that model instead. A failed request, or a model that never shows
+// up, is left to the use that follows, which reports it.
+export const waitForModel = (
+  client: OpenCodeClient,
+  directory: string,
+  model: Pick<ModelRef, "providerID" | "id">,
+  timeout: Duration.Input = "5 seconds",
+) =>
+  Effect.tryPromise((signal) => client.model.list({ location: { directory } }, { signal })).pipe(
+    Effect.repeat({
+      until: (models) => models.data.some((item) => item.providerID === model.providerID && item.id === model.id),
+      schedule: Schedule.spaced("100 millis").pipe(Schedule.upTo({ duration: timeout })),
+    }),
+    Effect.ignore,
   )
 
 // For commands that print a catalog for scripts: report the timeout on stderr and exit non-zero instead of printing.

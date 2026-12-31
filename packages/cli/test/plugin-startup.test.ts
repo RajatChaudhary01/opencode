@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { OpenCodeClient } from "@opencode/client"
 import { Effect, Exit } from "effect"
-import { PluginsNotLoadedError, waitForPlugins } from "../src/services/plugin-startup"
+import { PluginsNotLoadedError, waitForModel, waitForPlugins } from "../src/services/plugin-startup"
 
 const client = (list: () => Promise<{ data: unknown[] }>) => ({ plugin: { list } }) as unknown as OpenCodeClient
 
@@ -39,4 +39,41 @@ test("leaves a failed request to the read that follows", async () => {
     ),
   )
   expect(Exit.isSuccess(exit)).toBe(true)
+})
+
+const models = (list: () => Promise<{ data: { providerID: string; id: string }[] }>) =>
+  ({ model: { list } }) as unknown as OpenCodeClient
+const qwen = { providerID: "ollama", id: "qwen3:8b" }
+
+test("waits until the model is listed, not just its provider or other models", async () => {
+  const lists = [[], [{ providerID: "opencode", id: "qwen3:8b" }], [{ providerID: "ollama", id: "gemma3:4b" }], [qwen]]
+  let calls = 0
+  await Effect.runPromise(
+    waitForModel(
+      models(async () => ({ data: lists[calls++] })),
+      "/project",
+      qwen,
+    ),
+  )
+  expect(calls).toBe(4)
+})
+
+test("stops waiting for a model that never appears or a request that fails", async () => {
+  let calls = 0
+  await Effect.runPromise(
+    waitForModel(
+      models(async () => ({ data: (calls++, []) })),
+      "/project",
+      qwen,
+      "250 millis",
+    ),
+  )
+  expect(calls).toBeGreaterThan(1)
+  await Effect.runPromise(
+    waitForModel(
+      models(() => Promise.reject(new Error("offline"))),
+      "/project",
+      qwen,
+    ),
+  )
 })
