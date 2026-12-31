@@ -177,7 +177,18 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
       // A directory without a server part still lists for its GUI part (including legacy or invalid declarations so
       // PluginModule can emit warnings and preserve any TUI part). A TUI-only directory stays the TUI's own.
       const hasGui = entrypoints.gui !== undefined || entrypoints.guiError !== undefined
-      if (!entrypoints.server && !hasGui) return []
+      if (!entrypoints.server && !hasGui) {
+        // Discovered directories may be helper folders, and a root plugin.toml can belong to the native TUI.
+        if (
+          resolved.includes(operation) &&
+          !entrypoints.tui &&
+          !(yield* fs.existsSafe(path.join(operation.target, "plugin.toml")))
+        )
+          yield* Effect.logWarning("ignoring configured plugin directory without an entrypoint", {
+            target: operation.target,
+          })
+        return []
+      }
       if (directory && entrypoints.server) {
         const root = yield* fs.resolve(operation.target)
         const resolved = yield* fs.resolve(fileURLToPath(entrypoints.server))
